@@ -59,8 +59,8 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 
 [profile.release]
-opt-level = "z"
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
