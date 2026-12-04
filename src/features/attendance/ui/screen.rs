@@ -72,6 +72,17 @@ pub fn AttendanceScreen() -> Element {
         });
     };
     use_hook(move || load(false));
+    // A background sync stored new data: re-read the cache (no network).
+    let first_rev = use_hook(|| auth.data_revision());
+    use_effect(move || {
+        if auth.data_revision() != first_rev {
+            if let Some(kit) = auth.kit() {
+                if let Ok(rows) = service::read_courses(&kit) {
+                    courses.set(rows);
+                }
+            }
+        }
+    });
 
     let target = logic::DEFAULT_TARGET; // TODO(attendance): user-settable target.
     let views = logic::unadjusted_courses(&courses.read());

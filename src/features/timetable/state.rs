@@ -13,6 +13,7 @@ use super::model::{
     Weekday,
 };
 use super::service::{local_now, TimetableError, TimetableService};
+use crate::features::auth::use_auth;
 
 /// Loading lifecycle of the timetable snapshot.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +94,14 @@ pub fn use_timetable_provider(service: TimetableService) -> TimetableState {
                     state.refresh(service).await;
                 }
             }
+        }
+    });
+    // A background sync stored new data: re-read the cache (no network).
+    let auth = use_auth();
+    let first_rev = use_hook(|| auth.data_revision());
+    use_effect(move || {
+        if auth.data_revision() != first_rev {
+            state.reload_cached(&service);
         }
     });
     use_now_ticker(state.now, state.bell);
@@ -176,6 +185,30 @@ pub fn use_lab_choices(state: TimetableState) -> Memo<Vec<LabChoice>> {
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 impl TimetableState {
+    /// Shows what is cached now, keeping any in-flight refresh flag. Used
+    /// when a background sync has stored new data; does no network.
+    pub fn reload_cached(self, service: &TimetableService) {
+        let Some(data) = service.cached() else { return };
+        let mut load = self.load;
+        let (refreshing, last_error) = match &*load.peek() {
+            LoadState::Ready {
+                refreshing,
+                last_error,
+                ..
+            } => (*refreshing, last_error.clone()),
+            _ => (false, None),
+        };
+        load.set(LoadState::Ready {
+            data,
+            refreshing,
+            last_error,
+        });
+        let mut bell = self.bell;
+        bell.set(service.bell());
+        let mut calendar = self.calendar;
+        calendar.set(service.calendar_days());
+    }
+
     /// Pull-to-refresh / refresh button. Keeps showing cached data on error.
     pub async fn refresh(self, service: TimetableService) {
         let mut load = self.load;

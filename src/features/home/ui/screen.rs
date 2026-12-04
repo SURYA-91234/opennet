@@ -50,9 +50,12 @@ pub fn HomeScreen() -> Element {
             revision += 1;
         });
     };
+    // Also remounts when a background sync stores new data (e.g. right after
+    // sign-in), so Home never waits for a manual pull-to-refresh.
+    let data_rev = auth.data_revision();
     rsx! {
         for rev in [revision()] {
-            HomeContent { key: "{rev}", refreshing: refreshing(), on_refresh }
+            HomeContent { key: "{rev}-{data_rev}", refreshing: refreshing(), on_refresh }
         }
     }
 }

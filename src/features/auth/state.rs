@@ -22,6 +22,9 @@ pub struct AuthState {
     credentials_invalid: Signal<bool>,
     /// Account list + active slot, mirrored to `accounts.json`.
     registry: Signal<Registry>,
+    /// Bumped whenever sastrakit stores new data, so cache-first screens
+    /// re-read after a background sync (see [`Self::data_revision`]).
+    data_rev: Signal<u64>,
 }
 
 /// Opens sastrakit once and provides the context. Call in `AppRoot`.
@@ -55,19 +58,32 @@ pub fn use_auth_provider() -> AuthState {
             logged_in: Signal::new_in_scope(logged_in, root),
             credentials_invalid: Signal::new_in_scope(false, root),
             registry: Signal::new_in_scope(registry, root),
+            data_rev: Signal::new_in_scope(0, root),
         }
     });
     // Accounts signed in before multi-account support aren't listed yet.
     use_hook(move || state.remember_active());
+    // A returning launch: refresh whatever is stale (fresh data is skipped).
+    use_hook(move || {
+        if *state.logged_in.peek() {
+            state.start_sync();
+        }
+    });
     // Follows the current handle, so it re-subscribes after a switch/sign-out.
     use_resource(move || async move {
         let Some(kit) = state.kit() else { return };
         let mut events = kit.subscribe();
         let mut flag = state.credentials_invalid;
+        let mut data_rev = state.data_rev;
         loop {
             match events.recv().await {
                 Ok(Event::CredentialsInvalid) => flag.set(true),
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Ok(Event::ResourceUpdated { changes, .. }) if !changes.unchanged => {
+                    data_rev += 1;
+                }
+                // Missed events may have included updates.
+                Err(RecvError::Lagged(_)) => data_rev += 1,
+                Ok(_) => {}
                 Err(RecvError::Closed) => break,
             }
         }
@@ -88,6 +104,13 @@ impl AuthState {
 
     pub fn open_error(&self) -> Option<String> {
         self.open_error.read().clone()
+    }
+
+    /// Changes whenever sastrakit stores new data for the active account.
+    /// Reading it subscribes the caller, so cache-first screens re-read their
+    /// data when a background sync lands.
+    pub fn data_revision(&self) -> u64 {
+        *self.data_rev.read()
     }
 
     pub fn logged_in(&self) -> bool {
@@ -205,6 +228,9 @@ impl AuthState {
         self.credentials_invalid.set(false);
         self.registry.with_mut(|r| slot.clone_into(&mut r.active));
         accounts::save(&self.registry.peek());
+        if logged_in {
+            self.start_sync();
+        }
         Ok(())
     }
 
