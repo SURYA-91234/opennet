@@ -3,9 +3,10 @@
 
 use super::model::{
     AbsentHourRecord, AttendanceRecord, CourseView, DayRecord, DayTotals, HourCell, HourOverride,
-    HourStatus, LocalDate, Standing, Summary, Target,
+    HourStatus, LocalDate, PlannedSlot, Standing, Summary, Target,
 };
-use crate::features::timetable::model::DaySchedule;
+use crate::features::timetable::logic::{format_range, weekday_of};
+use crate::features::timetable::model::{Course, DaySchedule, SlotKind, Weekday};
 
 /// Default minimum attendance (percent).
 pub const DEFAULT_TARGET: Target = Target(75);
@@ -75,7 +76,12 @@ pub fn standing(present: u32, total: u32, target: Target) -> Standing {
 /// Upper-cases and strips whitespace and the section suffix ("CSE 101-A" -> "CSE101").
 /// The ONE normaliser used everywhere course codes are compared.
 pub fn normalize_course_code(code: &str) -> String {
-    todo!()
+    // Drop the section suffix: everything from the first '-' on.
+    let base = code.split('-').next().unwrap_or("");
+    base.chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_uppercase()
 }
 
 /// Overall numbers = sums over course rows (present, absent, total) then `percent`.
@@ -93,7 +99,16 @@ pub fn summarize_courses(courses: &[CourseView]) -> Summary {
 
 /// Present / absent / scheduled counts of one day from effective statuses.
 pub fn day_totals(day: &DayRecord) -> DayTotals {
-    todo!()
+    let mut totals = DayTotals::default();
+    for cell in &day.hours {
+        match cell.effective {
+            HourStatus::Present => totals.present += 1,
+            HourStatus::Absent => totals.absent += 1,
+            HourStatus::NotScheduled => continue, // no class: not counted at all
+        }
+        totals.scheduled += 1;
+    }
+    totals
 }
 
 /// Effective status of one hour: OD -> Present (unless superseded), manual
@@ -104,7 +119,20 @@ pub fn effective_status(
     od_superseded: bool,
     is_manual_absent: bool,
 ) -> (HourStatus, HourOverride) {
-    todo!()
+    match raw {
+        // The portal has posted a value since the OD was placed: portal wins.
+        _ if is_od && od_superseded => (raw, HourOverride::OdSuperseded),
+        // OD only makes sense on an absent or empty slot; on Present it's refused.
+        HourStatus::Absent | HourStatus::NotScheduled if is_od => {
+            (HourStatus::Present, HourOverride::Od)
+        }
+        // A manual absent only fills an empty slot the portal hasn't posted yet.
+        HourStatus::NotScheduled if is_manual_absent => {
+            (HourStatus::Absent, HourOverride::ManualAbsent)
+        }
+        // No override (or a refused one): the portal value stands.
+        _ => (raw, HourOverride::None),
+    }
 }
 
 /// Per-course (present, absent, total) delta implied by one overridden hour:
@@ -136,7 +164,12 @@ pub fn unadjusted_courses(courses: &[AttendanceRecord]) -> Vec<CourseView> {
 
 /// Days with at least one effective absent, newest first (absent-only filter).
 pub fn absent_days(days: &[DayRecord]) -> Vec<&DayRecord> {
-    todo!()
+    let mut out: Vec<&DayRecord> = days
+        .iter()
+        .filter(|d| d.hours.iter().any(|h| h.effective == HourStatus::Absent))
+        .collect();
+    out.sort_by(|a, b| b.date.cmp(&a.date)); // b before a = newest first
+    out
 }
 
 /// Groups sastrakit absent-hour rows by date (newest first) for the absent-dates sheet;
@@ -146,6 +179,75 @@ pub fn group_absent_hours<'a>(
     course: Option<&str>,
 ) -> Vec<(LocalDate, Vec<&'a AbsentHourRecord>)> {
     todo!()
+}
+
+/// Portal hour symbol -> status. Only `P` and `A` have been seen on the portal;
+/// any other symbol is treated as "no class" rather than guessed.
+pub fn hour_status_from_portal(symbol: &str) -> HourStatus {
+    match symbol.trim().to_ascii_uppercase().as_str() {
+        "P" => HourStatus::Present,
+        "A" => HourStatus::Absent,
+        _ => HourStatus::NotScheduled,
+    }
+}
+
+/// sastrakit's date type -> the app's `LocalDate`.
+pub fn local_date(d: chrono::NaiveDate) -> LocalDate {
+    use chrono::Datelike;
+    LocalDate {
+        year: d.year(),
+        month: d.month() as u8,
+        day: d.day() as u8,
+    }
+}
+
+/// Turns sastrakit's hour-wise rows (one per date + period) into one
+/// `DayRecord` per date, newest first. Every day gets periods 1..=N, where N
+/// is the highest period seen anywhere, so all day rows line up; a period with
+/// no row is `NotScheduled`. Overrides are not applied here.
+pub fn days_from_logs(rows: &[AbsentHourRecord]) -> Vec<DayRecord> {
+    use std::collections::BTreeMap;
+
+    let max_period = rows.iter().map(|r| r.period_no).max().unwrap_or(0);
+
+    // BTreeMap keeps its keys sorted, so dates come out in order.
+    let mut by_date: BTreeMap<LocalDate, Vec<&AbsentHourRecord>> = BTreeMap::new();
+    for row in rows {
+        by_date
+            .entry(local_date(row.log_date))
+            .or_default()
+            .push(row);
+    }
+
+    by_date
+        .into_iter()
+        .rev() // newest first
+        .map(|(date, day_rows)| {
+            let hours = (1..=max_period)
+                .map(|p| {
+                    let row = day_rows.iter().find(|r| r.period_no == p);
+                    let raw = row.map_or(HourStatus::NotScheduled, |r| {
+                        hour_status_from_portal(&r.status)
+                    });
+                    HourCell {
+                        period: crate::features::timetable::model::PeriodNo(p),
+                        raw,
+                        effective: raw, // overrides come later (overrides feature)
+                        override_kind: HourOverride::None,
+                        course_code: row.and_then(|r| r.course_code.clone()),
+                        course_name: row.and_then(|r| r.course_title.clone()),
+                        time_label: None, // filled from the timetable by attach_courses
+                        planned: PlannedSlot::Unknown,
+                    }
+                })
+                .collect();
+            DayRecord {
+                date,
+                follows: None, // Saturday day orders need the academic calendar
+                hours,
+            }
+        })
+        .collect()
 }
 
 /// Parses the portal date strings seen so far ("dd-mm-yyyy", "dd-Mon-yyyy",
@@ -162,7 +264,59 @@ pub fn attach_courses(
     schedule: &[DaySchedule],
     courses: &[AttendanceRecord],
 ) {
-    todo!()
+    for day in days.iter_mut() {
+        // Which weekday's timetable this date used. A Saturday only follows a
+        // weekday order when the calendar says so (`follows`); until then skip it.
+        let order = match day.follows {
+            Some(w) => w,
+            None => match weekday_of(day.date) {
+                Weekday::Sat | Weekday::Sun => continue,
+                w => w,
+            },
+        };
+        let Some(sched) = schedule.iter().find(|s| s.weekday == order) else {
+            continue; // no timetable for that weekday: leave every hour Unknown
+        };
+        for cell in &mut day.hours {
+            // Slots are trimmed to the day's first..=last class, so a period
+            // outside them has nothing scheduled.
+            let Some(slot) = sched.slots.iter().find(|s| s.period.no == cell.period) else {
+                cell.planned = PlannedSlot::Free;
+                continue;
+            };
+            cell.time_label = Some(format_range(slot.period.start, slot.period.end));
+            match &slot.kind {
+                SlotKind::Free => cell.planned = PlannedSlot::Free,
+                SlotKind::Lunch => cell.planned = PlannedSlot::Lunch,
+                SlotKind::Class(info) => {
+                    let name = course_display_name(&info.course, courses);
+                    cell.planned = PlannedSlot::Class(name.clone());
+                    // The portal's own course (absent hours) wins if it disagrees.
+                    let portal_disagrees = cell.course_code.as_deref().is_some_and(|c| {
+                        normalize_course_code(c) != normalize_course_code(&info.course.code)
+                    });
+                    if !portal_disagrees {
+                        cell.course_code = Some(info.course.code.clone());
+                        cell.course_name = Some(name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A timetable course's name; falls back to the attendance row's title for
+/// the same code, then to the code itself.
+fn course_display_name(course: &Course, records: &[AttendanceRecord]) -> String {
+    if !course.name.trim().is_empty() {
+        return course.name.clone();
+    }
+    let code = normalize_course_code(&course.code);
+    records
+        .iter()
+        .find(|r| normalize_course_code(&r.course_code) == code)
+        .and_then(|r| r.course_title.clone())
+        .unwrap_or_else(|| course.code.clone())
 }
 
 #[cfg(test)]
@@ -217,5 +371,349 @@ mod tests {
     #[test]
     fn huge_numbers_do_not_overflow() {
         assert_eq!(bunks_available(u32::MAX, u32::MAX, T75), u32::MAX / 3);
+    }
+
+    #[test]
+    fn course_codes_normalise_to_one_form() {
+        assert_eq!(normalize_course_code("CSE 101-A"), "CSE101");
+        assert_eq!(normalize_course_code(" cse302 "), "CSE302");
+        assert_eq!(normalize_course_code("CSE405R02"), "CSE405R02");
+        assert_eq!(normalize_course_code(""), "");
+    }
+
+    // effective_status: one test per row of the doc's override table.
+    use HourOverride as O;
+    use HourStatus::{Absent, NotScheduled, Present};
+
+    #[test]
+    fn no_override_keeps_portal_value() {
+        for raw in [Present, Absent, NotScheduled] {
+            assert_eq!(effective_status(raw, false, false, false), (raw, O::None));
+        }
+    }
+
+    #[test]
+    fn od_turns_absent_or_empty_into_present() {
+        assert_eq!(
+            effective_status(Absent, true, false, false),
+            (Present, O::Od)
+        );
+        assert_eq!(
+            effective_status(NotScheduled, true, false, false),
+            (Present, O::Od)
+        );
+    }
+
+    #[test]
+    fn od_on_present_is_refused() {
+        assert_eq!(
+            effective_status(Present, true, false, false),
+            (Present, O::None)
+        );
+    }
+
+    #[test]
+    fn superseded_od_shows_portal_value() {
+        assert_eq!(
+            effective_status(Absent, true, true, false),
+            (Absent, O::OdSuperseded)
+        );
+        assert_eq!(
+            effective_status(Present, true, true, false),
+            (Present, O::OdSuperseded)
+        );
+    }
+
+    #[test]
+    fn manual_absent_only_fills_empty_slots() {
+        assert_eq!(
+            effective_status(NotScheduled, false, false, true),
+            (Absent, O::ManualAbsent)
+        );
+        assert_eq!(
+            effective_status(Present, false, false, true),
+            (Present, O::None)
+        );
+        assert_eq!(
+            effective_status(Absent, false, false, true),
+            (Absent, O::None)
+        );
+    }
+
+    // day_totals
+    fn cell(period: u8, raw: HourStatus, effective: HourStatus) -> HourCell {
+        HourCell {
+            period: crate::features::timetable::model::PeriodNo(period),
+            raw,
+            effective,
+            override_kind: O::None,
+            course_code: None,
+            course_name: None,
+            time_label: None,
+            planned: PlannedSlot::Unknown,
+        }
+    }
+
+    fn day(hours: Vec<HourCell>) -> DayRecord {
+        DayRecord {
+            date: LocalDate {
+                year: 2026,
+                month: 12,
+                day: 4,
+            },
+            follows: None,
+            hours,
+        }
+    }
+
+    #[test]
+    fn empty_day_has_zero_totals() {
+        assert_eq!(day_totals(&day(vec![])), DayTotals::default());
+    }
+
+    #[test]
+    fn totals_count_present_absent_and_skip_empty_slots() {
+        let d = day(vec![
+            cell(1, Present, Present),
+            cell(2, Absent, Absent),
+            cell(3, NotScheduled, NotScheduled),
+            cell(4, Present, Present),
+        ]);
+        assert_eq!(
+            day_totals(&d),
+            DayTotals {
+                present: 2,
+                absent: 1,
+                scheduled: 3
+            }
+        );
+    }
+
+    #[test]
+    fn totals_use_effective_not_raw_status() {
+        // An OD hour: portal says Absent, effective is Present.
+        let d = day(vec![cell(1, Absent, Present)]);
+        assert_eq!(
+            day_totals(&d),
+            DayTotals {
+                present: 1,
+                absent: 0,
+                scheduled: 1
+            }
+        );
+    }
+
+    // days_from_logs
+    fn log(
+        date: (i32, u32, u32),
+        period: u8,
+        status: &str,
+        code: Option<&str>,
+    ) -> AbsentHourRecord {
+        AbsentHourRecord {
+            log_date: chrono::NaiveDate::from_ymd_opt(date.0, date.1, date.2).unwrap(),
+            period_no: period,
+            course_code: code.map(str::to_string),
+            course_title: None,
+            status: status.to_string(),
+        }
+    }
+
+    #[test]
+    fn portal_symbols_map_to_status() {
+        assert_eq!(hour_status_from_portal("P"), Present);
+        assert_eq!(hour_status_from_portal(" a "), Absent);
+        assert_eq!(hour_status_from_portal("OD"), NotScheduled);
+    }
+
+    #[test]
+    fn no_logs_means_no_days() {
+        assert!(days_from_logs(&[]).is_empty());
+    }
+
+    #[test]
+    fn logs_group_into_days_newest_first() {
+        let rows = [
+            log((2026, 12, 3), 1, "P", None),
+            log((2026, 12, 4), 2, "A", Some("CSE301")),
+            log((2026, 12, 4), 1, "P", None),
+        ];
+        let days = days_from_logs(&rows);
+        assert_eq!(days.len(), 2);
+        assert_eq!(
+            days[0].date,
+            LocalDate {
+                year: 2026,
+                month: 12,
+                day: 4
+            }
+        );
+        assert_eq!(
+            days[1].date,
+            LocalDate {
+                year: 2026,
+                month: 12,
+                day: 3
+            }
+        );
+
+        // 4 Dec: period 1 present, period 2 absent with its course code.
+        let h = &days[0].hours;
+        assert_eq!(h.len(), 2);
+        assert_eq!((h[0].period.0, h[0].raw), (1, Present));
+        assert_eq!((h[1].period.0, h[1].raw), (2, Absent));
+        assert_eq!(h[1].course_code.as_deref(), Some("CSE301"));
+    }
+
+    #[test]
+    fn every_day_has_the_same_periods() {
+        // 3 Dec only has period 1, but 4 Dec goes up to period 3.
+        let rows = [
+            log((2026, 12, 3), 1, "P", None),
+            log((2026, 12, 4), 3, "A", None),
+        ];
+        let days = days_from_logs(&rows);
+        assert_eq!(days[1].hours.len(), 3);
+        assert_eq!(days[1].hours[2].raw, NotScheduled);
+        assert_eq!(days[0].hours[0].raw, NotScheduled);
+    }
+
+    // absent_days
+    fn dated(d: u8, hours: Vec<HourCell>) -> DayRecord {
+        DayRecord {
+            date: LocalDate {
+                year: 2026,
+                month: 12,
+                day: d,
+            },
+            follows: None,
+            hours,
+        }
+    }
+
+    #[test]
+    fn absent_days_keeps_only_days_with_an_absence_newest_first() {
+        let days = [
+            dated(1, vec![cell(1, Absent, Absent)]),
+            dated(2, vec![cell(1, Present, Present)]),
+            dated(3, vec![cell(1, Present, Present), cell(2, Absent, Absent)]),
+        ];
+        let picked: Vec<u8> = absent_days(&days).iter().map(|d| d.date.day).collect();
+        assert_eq!(picked, vec![3, 1]);
+    }
+
+    #[test]
+    fn absent_days_uses_effective_status() {
+        // Portal absent, but OD'd: not an absent day any more.
+        let days = [dated(1, vec![cell(1, Absent, Present)])];
+        assert!(absent_days(&days).is_empty());
+    }
+
+    // attach_courses
+    use crate::features::timetable::model::{
+        ClassInfo, ClockTime, DayOrder, PeriodNo, PeriodSlot, ResolvedSlot, SlotSource,
+    };
+
+    fn slot(p: u8, kind: SlotKind) -> ResolvedSlot {
+        // Period p runs from 8:00 + p hours, for 60 minutes.
+        let start = 8 * 60 + u16::from(p) * 60;
+        ResolvedSlot {
+            period: PeriodSlot {
+                no: PeriodNo(p),
+                start: ClockTime(start),
+                end: ClockTime(start + 60),
+            },
+            kind,
+        }
+    }
+
+    fn class(code: &str, name: &str) -> SlotKind {
+        SlotKind::Class(ClassInfo {
+            course: Course {
+                code: code.into(),
+                name: name.into(),
+                faculty: None,
+                room: None,
+            },
+            room: None,
+            faculty: None,
+            is_lab: false,
+            note: None,
+            color_index: 0,
+            source: SlotSource::Portal,
+        })
+    }
+
+    /// A Friday timetable: 1 OS, 2 free, 3 lunch, 4 CN; nothing after period 4.
+    fn friday() -> Vec<DaySchedule> {
+        vec![DaySchedule {
+            weekday: Weekday::Fri,
+            date: LocalDate {
+                year: 2026,
+                month: 12,
+                day: 4,
+            },
+            order: DayOrder::Follows(Weekday::Fri),
+            slots: vec![
+                slot(1, class("CSE302", "Operating Systems")),
+                slot(2, SlotKind::Free),
+                slot(3, SlotKind::Lunch),
+                slot(4, class("CSE308", "Computer Networks")),
+            ],
+        }]
+    }
+
+    #[test]
+    fn present_hours_get_the_timetable_course() {
+        // 4 Dec 2026 is a Friday.
+        let mut days = [dated(4, vec![cell(1, Present, Present)])];
+        attach_courses(&mut days, &friday(), &[]);
+        let h = &days[0].hours[0];
+        assert_eq!(h.course_name.as_deref(), Some("Operating Systems"));
+        assert_eq!(h.planned, PlannedSlot::Class("Operating Systems".into()));
+        assert!(h.time_label.is_some());
+    }
+
+    #[test]
+    fn empty_hours_say_free_lunch_or_class_not_marked() {
+        let mut days = [dated(
+            4,
+            vec![
+                cell(2, NotScheduled, NotScheduled),
+                cell(3, NotScheduled, NotScheduled),
+                cell(4, NotScheduled, NotScheduled),
+                cell(5, NotScheduled, NotScheduled),
+            ],
+        )];
+        attach_courses(&mut days, &friday(), &[]);
+        let planned: Vec<_> = days[0].hours.iter().map(|h| h.planned.clone()).collect();
+        assert_eq!(
+            planned,
+            vec![
+                PlannedSlot::Free,
+                PlannedSlot::Lunch,
+                PlannedSlot::Class("Computer Networks".into()),
+                PlannedSlot::Free, // after the last class
+            ]
+        );
+    }
+
+    #[test]
+    fn portal_course_wins_when_it_disagrees() {
+        let mut absent = cell(1, Absent, Absent);
+        absent.course_code = Some("CSE999".into());
+        absent.course_name = Some("Portal name".into());
+        let mut days = [dated(4, vec![absent])];
+        attach_courses(&mut days, &friday(), &[]);
+        assert_eq!(days[0].hours[0].course_name.as_deref(), Some("Portal name"));
+    }
+
+    #[test]
+    fn saturdays_without_a_known_order_stay_unknown() {
+        // 5 Dec 2026 is a Saturday; `follows` is None until the calendar exists.
+        let mut days = [dated(5, vec![cell(1, Present, Present)])];
+        attach_courses(&mut days, &friday(), &[]);
+        assert_eq!(days[0].hours[0].planned, PlannedSlot::Unknown);
+        assert_eq!(days[0].hours[0].course_name, None);
     }
 }

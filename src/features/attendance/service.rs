@@ -31,12 +31,37 @@ pub fn snapshot_from_portal(
     }
 }
 
-/// Fetches the hour-wise day grid. MISSING FROM SASTRAKIT: needs a
-/// `scrape_hourwise_attendance` in sastrakit; until then returns Ok(vec![]).
-pub async fn fetch_hourwise(
-    session: &sastrakit::Sastrakit,
-) -> Result<Vec<DayRecord>, AttendanceError> {
-    todo!()
+/// Cached hour-wise grid from sastrakit's local store (no network), one
+/// `DayRecord` per date, newest first. sastrakit fills it from the portal's
+/// "Hour Wise Attendance" page when `sync` runs.
+pub fn read_days(kit: &Sastrakit) -> Result<Vec<DayRecord>, AttendanceError> {
+    let rows = kit.attendance_logs().map_err(map_error)?;
+    let mut days = super::logic::days_from_logs(&rows);
+    // Course names, times and free/lunch slots come from the cached timetable.
+    if let Some(week) = timetable_week(kit) {
+        let courses = kit.attendance_summary().unwrap_or_default();
+        super::logic::attach_courses(&mut days, &week, &courses);
+    }
+    Ok(days)
+}
+
+/// One resolved week of the cached timetable (Mon..Sat), or `None` while the
+/// timetable hasn't been synced yet. Every week has the same weekday slots,
+/// so the current one stands in for every past date.
+fn timetable_week(kit: &Sastrakit) -> Option<Vec<crate::features::timetable::model::DaySchedule>> {
+    use crate::features::timetable::logic::{build_week, teaching_week_start};
+    use crate::features::timetable::service::{local_now, TimetableService};
+
+    let service = TimetableService::new(kit.clone());
+    let data = service.cached()?;
+    let week = build_week(
+        &service.bell(),
+        &data,
+        &service.load_edits(),
+        &service.calendar_days(),
+        teaching_week_start(local_now().date),
+    );
+    Some(week.days)
 }
 
 /// Fetches the monthly cumulative table. MISSING FROM SASTRAKIT.
@@ -105,11 +130,13 @@ pub fn portal_status(kit: &Sastrakit) -> PortalStatus {
         .unwrap_or_default()
 }
 
-/// Asks sastrakit to refresh the course-wise table. `force` also refreshes
-/// data that is still fresh (Retry / pull-to-refresh).
+/// Asks sastrakit to refresh the course-wise table and the hour-wise grid.
+/// `force` also refreshes data that is still fresh (Retry / pull-to-refresh).
+/// Only a course-wise failure is reported: the hour-wise view keeps showing
+/// its cached days if its own refresh fails.
 pub async fn sync(kit: &Sastrakit, force: bool) -> Result<(), AttendanceError> {
     let options = SyncOptions {
-        resources: Some(vec![Resource::AttendanceSummary]),
+        resources: Some(vec![Resource::AttendanceSummary, Resource::AttendanceLogs]),
         force,
     };
     let report = kit.sync(options).await.map_err(map_error)?;
