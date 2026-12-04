@@ -186,6 +186,11 @@ status `0 → Broken`, `1 → AtRisk`, `≥ 2 → Active`. Counted in **hours**
 
 ### 14. Semester progress — `semester_progress::logic`
 
+> Done: bar in the SummaryCard (always shown, not long-press). Ticks only for
+> CIA 1/2/3 (CIA III, held right after the last class day, sits at the end);
+> fests appear only in the closed-by-default "Exam & event dates" list. The
+> "Next semester starts …" line shows only between semesters.
+
 `fraction = hours_until(today) / H`, clamped 0..=1, measured in teaching
 hours so holiday stretches don't move the bar. Markers: first occurrence of
 each exam (`exam_kind` on `NoClassReason::Exams`) and each named event
