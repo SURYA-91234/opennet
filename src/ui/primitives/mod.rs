@@ -42,7 +42,7 @@ pub mod text_field;
 pub mod toast;
 
 pub use avatar::{Avatar, AvatarSize};
-pub use badge::Badge;
+pub use badge::{Badge, BadgeFill};
 pub use banner::Banner;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use card::{Card, CardVariant};

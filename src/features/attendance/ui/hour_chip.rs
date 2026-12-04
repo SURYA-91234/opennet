@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use crate::features::attendance::model::{
     HourCell, HourOverride, HourStatus, LocalDate, PlannedSlot,
 };
-use crate::ui::primitives::Badge;
+use crate::ui::primitives::{Badge, BadgeFill};
 use crate::ui::theme::Tone;
 
 /// Colour role of an hour: present green, absent red, no class grey.
@@ -14,6 +14,16 @@ pub fn hour_tone(status: HourStatus) -> Tone {
         HourStatus::Present => Tone::Success,
         HourStatus::Absent => Tone::Danger,
         HourStatus::NotScheduled => Tone::Neutral,
+    }
+}
+
+/// Background of an hour: light sage for anything that is neither present
+/// nor absent (free hour, lunch, not marked yet, no class). Present /
+/// absent are solid, so the fill doesn't apply to them.
+pub fn hour_fill(cell: &HourCell) -> BadgeFill {
+    match cell.effective {
+        HourStatus::NotScheduled => BadgeFill::Soft,
+        _ => BadgeFill::Outline,
     }
 }
 
@@ -63,7 +73,12 @@ pub fn HourChip(date: LocalDate, cell: HourCell) -> Element {
     let title = hour_description(&cell);
     rsx! {
         span { title: "{title}", aria_label: "{title}",
-            Badge { label: cell.period.0.to_string(), tone, solid }
+            Badge {
+                label: cell.period.0.to_string(),
+                tone,
+                solid,
+                fill: hour_fill(&cell),
+            }
         }
     }
 }
@@ -84,6 +99,23 @@ mod tests {
             time_label: None,
             planned: PlannedSlot::Unknown,
         }
+    }
+
+    #[test]
+    fn quiet_hours_are_soft_sage() {
+        let mut c = cell(HourStatus::NotScheduled, HourOverride::None, None);
+        for planned in [
+            PlannedSlot::Free,
+            PlannedSlot::Lunch,
+            PlannedSlot::Class("OS".into()),
+            PlannedSlot::Unknown,
+        ] {
+            c.planned = planned;
+            assert_eq!(hour_fill(&c), BadgeFill::Soft);
+        }
+        // Present / absent stay solid, the fill doesn't apply.
+        let p = cell(HourStatus::Present, HourOverride::None, None);
+        assert_eq!(hour_fill(&p), BadgeFill::Outline);
     }
 
     #[test]
