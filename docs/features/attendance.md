@@ -64,7 +64,7 @@ sastrakit commit `28f3083`, crate `domain` (re-exported as `sastrakit::*`).
 | Course-wise rows: code, description, total, present, absent, percentage | `PortalData.attendance: Vec<AttendanceRecord>` (`scrape_attendance`, resource 7) | **available**. Note `percentage` is a `u32` (already rounded by the portal); recompute locally from `present/total`. |
 | Absent hours: date, code, description, hour | `PortalData.absent_hours: Vec<AbsentHourRecord>` (`scrape_absent_hours`, resource 25) | **available**. Strings only; parse `date` with `logic::parse_portal_date`, `hour` to `PeriodNo`. |
 | Hostel details: hostel name, room, allocation date, mess | `PortalData.hostel: Option<HostelDetails>` (resource 3) | **available** |
-| Hour-wise grid (per date, per hour: P / A / not scheduled) | — | **missing from sastrakit.** Needs `scrape_hourwise_attendance`. Until then the hour-wise view can be partly built from `absent_hours` (absent cells only) and must say "present hours not available". |
+| Hour-wise grid (per date, per hour: P / A / not scheduled) | `Sastrakit::attendance_logs` (portal "Hour Wise Attendance" page, `AttendanceLogs` resource) | **available.** Every marked hour with its symbol; course codes only on absences (from "Absent Details"). Read by `service::read_days`, grouped by `logic::days_from_logs`. |
 | Monthly cumulative table (present, absent, OD present, OD absent, medical) | — | **missing from sastrakit.** Optional; only used for an info table. |
 | Hostel check-in log (date, log time, status) | — | **missing from sastrakit.** Needs a portal page + scraper. Page not yet identified. |
 | Academic calendar day orders (working day / holiday / exam / Saturday follows X) | `TimetableService::calendar_days()` in the timetable feature | **missing from sastrakit.** sastrakit `CalendarEntry` only has PDF links. Shared with the timetable tab. |
@@ -285,7 +285,7 @@ src/features/attendance/
 ├── mod.rs
 ├── model.rs            CourseView, DayRecord, HourCell, Summary, Standing, Target, PerWeekday, modes
 ├── logic.rs            percent, bunks_available, classes_to_recover, standing, overrides→courses, dates
-├── service.rs          snapshot_from_portal, fetch_hourwise/cumulative (missing), cache, settings
+├── service.rs          snapshot_from_portal, read_days, fetch_cumulative (missing), cache, settings
 ├── state.rs            AttendanceState / AttendanceDerived, provider, refresh
 ├── bunk_planner/
 │   ├── model.rs        ExamKind, SemesterBounds, WorkingDays, RotationGroup, plans

@@ -5,10 +5,11 @@ use dioxus::prelude::*;
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
 use super::course_list::CourseList;
+use super::day_list::DayList;
 use super::summary_card::SummaryCard;
 use super::view_mode_toggle::ViewModeToggle;
 use crate::features::attendance::logic;
-use crate::features::attendance::model::{AttendanceRecord, ViewMode};
+use crate::features::attendance::model::{AttendanceRecord, DayRecord, ViewMode};
 use crate::features::attendance::service::{self, AttendanceError};
 use crate::features::auth::use_auth;
 use crate::ui::layout::{Screen, TopBar};
@@ -35,6 +36,7 @@ fn when(unix: i64) -> String {
 pub fn AttendanceScreen() -> Element {
     let auth = use_auth();
     let mut courses = use_signal(Vec::<AttendanceRecord>::new);
+    let mut days = use_signal(Vec::<DayRecord>::new);
     let mut syncing = use_signal(|| true);
     let mut error = use_signal(|| None::<AttendanceError>);
     let mut stale_since = use_signal(|| None::<String>);
@@ -49,12 +51,19 @@ pub fn AttendanceScreen() -> Element {
         if let Ok(rows) = service::read_courses(&kit) {
             courses.set(rows);
         }
+        if let Ok(d) = service::read_days(&kit) {
+            days.set(d);
+        }
         syncing.set(true);
         spawn(async move {
             let result = service::sync(&kit, force).await;
             match service::read_courses(&kit) {
                 Ok(rows) => courses.set(rows),
                 Err(e) => error.set(Some(e)),
+            }
+            // Hour-wise: keep the cached days if this read fails.
+            if let Ok(d) = service::read_days(&kit) {
+                days.set(d);
             }
             let status = service::portal_status(&kit);
             let failed = result.is_err() || status.failed;
@@ -126,10 +135,7 @@ pub fn AttendanceScreen() -> Element {
                 if mode() == ViewMode::Coursewise {
                     CourseList { courses: views.clone(), target }
                 } else {
-                    EmptyState {
-                        icon: IconName::Clock,
-                        title: "Hour-wise attendance isn't available yet",
-                    }
+                    DayList { days: days() }
                 }
             }
         }

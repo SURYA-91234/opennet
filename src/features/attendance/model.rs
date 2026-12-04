@@ -41,6 +41,21 @@ pub enum HourOverride {
     OdSuperseded, // OD was placed on an empty slot that the portal has since filled
 }
 
+/// What the timetable says about an hour, independent of what the portal marked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PlannedSlot {
+    /// No timetable for this day (not loaded, Sunday, or a Saturday whose
+    /// weekday order isn't known yet).
+    #[default]
+    Unknown,
+    /// A class is scheduled: course name from the timetable.
+    Class(String),
+    /// Nothing scheduled in this period.
+    Free,
+    /// The lunch break.
+    Lunch,
+}
+
 /// One hour cell in the hour-wise grid after merging portal data, timetable
 /// and user overrides.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +67,7 @@ pub struct HourCell {
     pub course_code: Option<String>, // from timetable slot, normalised
     pub course_name: Option<String>, // description from AttendanceRecord
     pub time_label: Option<String>, // start time from timetable BellSchedule
+    pub planned: PlannedSlot, // timetable's view of this hour (logic::attach_courses)
 }
 
 /// One day of the hour-wise grid.
