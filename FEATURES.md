@@ -30,6 +30,7 @@ whenever a feature is added, planned, changed or dropped.
 | 9 | Release builds (Android + desktop) | ✅ (v0.1.0 out; APK signing key still to add) | [releasing.md](docs/releasing.md) |
 | 10 | Code cleanup: feature-folder layout | ✅ | [README](README.md#project-layout) |
 | 11 | Final app name | 📋 | — |
+| 12 | Attendance | 🔨 course-wise + hour-wise working · bunk planner, OD overrides, streaks, semester progress, hostel log 📋 | [attendance.md](docs/features/attendance.md) |
 
 ---
 

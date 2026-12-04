@@ -4,9 +4,11 @@ Course-wise and hour-wise class attendance with a bunk planner, OD /
 manual-absent overrides, streaks, a semester progress bar and the hostel
 check-in log.
 
-> Status: **skeleton only.** Types and signatures live in
-> `src/features/attendance/`; every body is `todo!()`. The old raw portal views were
-> removed; the types now use the new sastrakit views (`AttendanceView`,
+> Status: **in progress.** Course-wise list and the **hour-wise view** work
+> (hour-wise: per-day hour chips, All / Absent-only filter, course names and
+> times from the timetable). Bunk planner, overrides (OD / manual absent),
+> streaks, semester progress bar and the hostel log are still `todo!()` in
+> `src/features/attendance/`. Types use the sastrakit views (`AttendanceView`,
 > `AttendanceLogView`, `HostelView`).
 
 ---
