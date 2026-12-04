@@ -1,6 +1,10 @@
 # Academic calendar
 
-Status: skeleton only (`src/features/academic_calendar/`). Every body is `todo!()`. Not wired into `main.rs` or `route.rs` yet.
+Status: **data layer done** (parse + validation, Supabase client, offline cache, `CalendarService`, `track_for_program`, and the queries `day_entry`, `day_order_for`, `semester_for`, `semester_bounds`, `calendar_days`). The calendar screen, notes and the remaining queries are still `todo!()`; the screen is not wired into `route.rs` yet. First user: the semester progress bar on the Attendance summary card.
+
+### Which calendar a student gets
+
+`logic::program::track_for_program(program, current_semester)` picks the track from the portal profile. There is **no manual picker**, so a student can't land on another programme's calendar. Only the start of the programme text is read (branch names never change the result); combined degrees are checked before their parts; anything unrecognised returns `None` (no calendar shown, never a guess). Kumbakonam follows the Thanjavur calendars, so the campus isn't checked. Verified against a real B.Tech profile; the other programmes' exact portal spellings are still unverified.
 
 ## Purpose
 
