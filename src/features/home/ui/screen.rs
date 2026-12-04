@@ -3,12 +3,12 @@
 //! sastrakit's local store; nothing here waits on the network.
 
 use dioxus::prelude::*;
-use sastrakit::{Residence, Sastrakit, SyncOptions};
+use sastrakit::{Residence, Sastrakit};
 
 use crate::features::attendance::logic as att_logic;
 use crate::features::attendance::model::{Standing, Target};
 use crate::features::attendance::service as att_service;
-use crate::features::auth::use_auth;
+use crate::features::auth::{service as auth_service, use_auth};
 use crate::features::home::logic;
 use crate::features::student_details::use_details;
 use crate::features::timetable::logic::today_schedule;
@@ -39,11 +39,7 @@ pub fn HomeScreen() -> Element {
         let Some(kit) = auth.kit() else { return };
         refreshing.set(true);
         spawn(async move {
-            let options = SyncOptions {
-                resources: None,
-                force: true,
-            };
-            if let Err(e) = kit.sync(options).await {
+            if let Err(e) = kit.sync(auth_service::app_sync(true)).await {
                 log::warn!("home: pull-to-refresh sync failed: {e}");
             }
             refreshing.set(false);

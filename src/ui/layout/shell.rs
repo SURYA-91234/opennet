@@ -68,7 +68,7 @@ pub fn AppShell() -> Element {
     }
 
     // Signed out: nothing of the shell renders, the user goes to Login.
-    if let Some(to) = session_redirect(&route, account.passed_welcome(), auth.logged_in()) {
+    if let Some(to) = session_redirect(&route, account.passed_welcome(), auth.ready()) {
         return rsx! { RedirectTo { to } };
     }
 

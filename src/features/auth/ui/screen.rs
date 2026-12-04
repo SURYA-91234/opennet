@@ -6,11 +6,12 @@ use dioxus::prelude::*;
 use super::redirect::RedirectTo;
 use crate::features::account::use_account;
 use crate::features::auth::logic::{can_submit, session_redirect, SIGNING_IN_STATUS};
+use crate::features::auth::state::SetupProgress;
 use crate::features::auth::{service, use_auth};
 use crate::ui::layout::{Route, Screen};
 use crate::ui::primitives::{
-    Align, Banner, Button, ButtonSize, ButtonVariant, FieldKind, Stack, Text, TextField,
-    TextVariant,
+    Align, Banner, Button, ButtonSize, ButtonVariant, FieldKind, ProgressBar, Spinner, Stack, Text,
+    TextField, TextVariant,
 };
 use crate::ui::theme::{Space, Tone};
 
@@ -51,8 +52,10 @@ pub fn Login() -> Element {
         });
     };
 
-    if let Some(to) = session_redirect(&Route::Login {}, account.passed_welcome(), auth.logged_in())
-    {
+    if let Some(progress) = auth.setup() {
+        return rsx! { SetupScreen { progress } };
+    }
+    if let Some(to) = session_redirect(&Route::Login {}, account.passed_welcome(), auth.ready()) {
         return rsx! { RedirectTo { to } };
     }
 
@@ -122,6 +125,38 @@ pub fn Login() -> Element {
                             },
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Shown after a sign-in while the first sync fetches the app's data, so the
+/// app opens with data instead of empty screens. "Skip" opens it anyway; the
+/// sync keeps running and screens fill in as it lands.
+#[component]
+fn SetupScreen(progress: SetupProgress) -> Element {
+    let auth = use_auth();
+    let SetupProgress { done, total } = progress;
+    rsx! {
+        Screen {
+            Stack { gap: Space::Xl, align: Align::Center,
+                Spinner { size: 40, centered: true }
+                Stack { gap: Space::Xs, align: Align::Center,
+                    Text { variant: TextVariant::Title, "Setting up your account" }
+                    Text { variant: TextVariant::Caption,
+                        "Getting your timetable, attendance and profile from the portal. This only takes long the first time."
+                    }
+                }
+                ProgressBar {
+                    value: progress.percent(),
+                    label: format!("{} of {total}", done.min(total)),
+                }
+                Button {
+                    label: "Skip",
+                    variant: ButtonVariant::Ghost,
+                    full_width: true,
+                    onclick: move |_| auth.skip_setup(),
                 }
             }
         }

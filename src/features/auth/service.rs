@@ -6,11 +6,33 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use sastrakit::{
-    CaptchaImage, CaptchaSolver, KitConfig, OsVault, PortalError, Sastrakit, Vault, VaultConfig,
+    CaptchaImage, CaptchaSolver, KitConfig, OsVault, PortalError, Resource, Sastrakit, SyncOptions,
+    Vault, VaultConfig,
 };
 
 use super::accounts;
 use crate::ui::theme::prefs::data_dir;
+
+/// The portal data the app shows today. sastrakit can fetch 23 resources;
+/// syncing only these keeps the first sign-in short and spares the portal.
+/// Add a resource here when a screen starts reading it.
+pub const APP_RESOURCES: [Resource; 7] = [
+    Resource::Profile,           // Home greeting, residence, account list
+    Resource::AttendanceSummary, // Attendance tab
+    Resource::Timetable,         // Timetable tab, Home "today" card
+    Resource::Courses,           // course titles + faculty shown in the timetable
+    Resource::PeriodTimes,       // timetable bell schedule
+    Resource::Hostel,            // mess name for the Home mess card
+    Resource::MessMenu,          // Home mess card
+];
+
+/// Sync options for the app's resources; `force` also refreshes fresh data.
+pub fn app_sync(force: bool) -> SyncOptions {
+    SyncOptions {
+        resources: Some(APP_RESOURCES.to_vec()),
+        force,
+    }
+}
 
 const VAULT_SERVICE: &str = "opennet";
 const VAULT_ACCOUNT: &str = "default";

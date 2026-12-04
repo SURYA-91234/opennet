@@ -3,7 +3,7 @@
 //! active at a time (see [`super::accounts`]).
 
 use dioxus::prelude::*;
-use sastrakit::{Event, Sastrakit, SyncOptions};
+use sastrakit::{Event, Sastrakit};
 use tokio::sync::broadcast::error::RecvError;
 
 use super::accounts::{self, AccountEntry, Registry};
@@ -25,6 +25,27 @@ pub struct AuthState {
     /// Bumped whenever sastrakit stores new data, so cache-first screens
     /// re-read after a background sync (see [`Self::data_revision`]).
     data_rev: Signal<u64>,
+    /// Progress of the first sync after a sign-in; `Some` while the setup
+    /// screen is shown instead of the app.
+    setup: Signal<Option<SetupProgress>>,
+}
+
+/// Resources finished out of those the first sync is fetching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+impl SetupProgress {
+    /// Completion in percent, for a progress bar.
+    #[allow(clippy::cast_precision_loss)] // small counts
+    pub fn percent(self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        self.done.min(self.total) as f32 * 100.0 / self.total as f32
+    }
 }
 
 /// Opens sastrakit once and provides the context. Call in `AppRoot`.
@@ -59,6 +80,7 @@ pub fn use_auth_provider() -> AuthState {
             credentials_invalid: Signal::new_in_scope(false, root),
             registry: Signal::new_in_scope(registry, root),
             data_rev: Signal::new_in_scope(0, root),
+            setup: Signal::new_in_scope(None, root),
         }
     });
     // Accounts signed in before multi-account support aren't listed yet.
@@ -75,8 +97,26 @@ pub fn use_auth_provider() -> AuthState {
         let mut events = kit.subscribe();
         let mut flag = state.credentials_invalid;
         let mut data_rev = state.data_rev;
+        let mut setup = state.setup;
         loop {
-            match events.recv().await {
+            let event = events.recv().await;
+            if setup.peek().is_some() {
+                match &event {
+                    Ok(Event::SyncStarted { resources }) => {
+                        let total = resources.len();
+                        setup.set(Some(SetupProgress { done: 0, total }));
+                    }
+                    Ok(Event::ResourceUpdated { .. } | Event::ResourceFailed { .. }) => {
+                        setup.with_mut(|p| {
+                            if let Some(p) = p {
+                                p.done += 1;
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            match event {
                 Ok(Event::CredentialsInvalid) => flag.set(true),
                 Ok(Event::ResourceUpdated { changes, .. }) if !changes.unchanged => {
                     data_rev += 1;
@@ -115,6 +155,21 @@ impl AuthState {
 
     pub fn logged_in(&self) -> bool {
         *self.logged_in.read()
+    }
+
+    /// Progress of the first sync after sign-in, while it runs.
+    pub fn setup(&self) -> Option<SetupProgress> {
+        *self.setup.read()
+    }
+
+    /// Signed in and past the first-sync setup screen: the app can show.
+    pub fn ready(&self) -> bool {
+        self.logged_in() && self.setup().is_none()
+    }
+
+    /// Leaves the setup screen early; the sync keeps running behind it.
+    pub fn skip_setup(mut self) {
+        self.setup.set(None);
     }
 
     /// True while the "your password changed" dialog should be shown.
@@ -160,6 +215,11 @@ impl AuthState {
         });
         accounts::save(&self.registry.peek());
         self.credentials_invalid.set(false);
+        // Hold the app behind the setup screen until the first sync is done.
+        self.setup.set(Some(SetupProgress {
+            done: 0,
+            total: service::APP_RESOURCES.len(),
+        }));
         self.logged_in.set(true);
         self.start_sync();
         Ok(())
@@ -174,9 +234,10 @@ impl AuthState {
         let slot = self.active_id();
         // Not tied to the calling screen: Login unmounts right after sign-in.
         dioxus::core::spawn_forever(async move {
-            if let Err(e) = kit.sync(SyncOptions::default()).await {
+            if let Err(e) = kit.sync(service::app_sync(false)).await {
                 log::warn!("auth: background sync failed: {e}");
             }
+            self.setup.set(None);
             // The user may have switched accounts meanwhile: this result
             // belongs to `slot` only.
             if self.active_id() != slot {
@@ -299,5 +360,18 @@ impl AuthState {
             self.open_error.set(Some(e));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::SetupProgress;
+
+    #[test]
+    fn percent_is_clamped_and_safe_on_empty() {
+        let p = |done, total| SetupProgress { done, total }.percent();
+        assert!((p(0, 0) - 0.0).abs() < f32::EPSILON);
+        assert!((p(2, 8) - 25.0).abs() < f32::EPSILON);
+        assert!((p(9, 8) - 100.0).abs() < f32::EPSILON);
     }
 }

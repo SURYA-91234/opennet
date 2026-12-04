@@ -1,7 +1,7 @@
 //! Debug screen: what the last sync stored, per resource.
 
 use dioxus::prelude::*;
-use sastrakit::{Sastrakit, SyncOptions};
+use sastrakit::Sastrakit;
 
 use crate::features::auth::use_auth;
 use crate::ui::layout::{Screen, TopBar};
@@ -51,7 +51,10 @@ pub fn SyncStatus() -> Element {
         busy.set(true);
         message.set(None);
         spawn(async move {
-            let text = match kit.sync(SyncOptions::default()).await {
+            let text = match kit
+                .sync(crate::features::auth::service::app_sync(false))
+                .await
+            {
                 Ok(r) => format!(
                     "Sync done: {} updated, {} failed, {} skipped",
                     r.updated.len(),
