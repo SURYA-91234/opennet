@@ -9,6 +9,8 @@ use super::summary_card::SummaryCard;
 use super::view_mode_toggle::ViewModeToggle;
 use crate::features::attendance::logic;
 use crate::features::attendance::model::{AttendanceRecord, ViewMode};
+use crate::features::attendance::semester_progress::model::SemesterProgress;
+use crate::features::attendance::semester_progress::service as semester_service;
 use crate::features::attendance::service::{self, AttendanceError};
 use crate::features::auth::use_auth;
 use crate::ui::layout::{Screen, TopBar};
@@ -39,6 +41,38 @@ pub fn AttendanceScreen() -> Element {
     let mut error = use_signal(|| None::<AttendanceError>);
     let mut stale_since = use_signal(|| None::<String>);
     let mut mode = use_signal(ViewMode::default);
+    let mut semester = use_signal(|| None::<SemesterProgress>);
+
+    // Semester bar: computed once per visit, not on every render. The saved
+    // calendar shows at once; the update check runs in the background.
+    use_hook(move || {
+        let Some(kit) = auth.kit() else {
+            return;
+        };
+        let today = semester_service::today();
+        let saved = semester_service::cached(&kit);
+        if let Some(cal) = &saved {
+            semester.set(semester_service::progress_from(cal, &kit, today));
+        }
+        spawn(async move {
+            let latest = match semester_service::refresh(&kit, saved.as_ref()).await {
+                Ok(Some(cal)) => Some(cal),
+                Ok(None) => saved,
+                Err(e) => {
+                    log::warn!("semester progress: calendar refresh failed: {e:?}");
+                    saved
+                }
+            };
+            let Some(cal) = latest else {
+                return;
+            };
+            // First visit before the timetable tab was ever opened: fetch it once.
+            if semester_service::progress_from(&cal, &kit, today).is_none() {
+                semester_service::ensure_timetable(&kit).await;
+            }
+            semester.set(semester_service::progress_from(&cal, &kit, today));
+        });
+    });
 
     let mut load = move |force: bool| {
         let Some(kit) = auth.kit() else {
@@ -120,7 +154,7 @@ pub fn AttendanceScreen() -> Element {
         rsx! {
             Stack { gap: Space::Md,
                 AttendanceBanners { stale_since: stale_since(), on_retry: move |()| load(true) }
-                SummaryCard { summary, target }
+                SummaryCard { summary, target, semester: semester() }
                 BunkCard { summary, target }
                 ViewModeToggle { mode: mode(), onchange: move |m| mode.set(m) }
                 if mode() == ViewMode::Coursewise {

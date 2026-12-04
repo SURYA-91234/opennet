@@ -4,8 +4,10 @@
 use dioxus::prelude::*;
 
 use super::course_row::{hours, standing_tone};
+use super::semester_progress_bar::SemesterProgressBar;
 use crate::features::attendance::logic;
 use crate::features::attendance::model::{Summary, Target};
+use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::ui::primitives::{Align, Axis};
 use crate::ui::primitives::{Badge, Card, ProgressRing, Stack, Text, TextVariant};
 use crate::ui::theme::Space;
@@ -27,9 +29,14 @@ pub fn advice(present: u32, total: u32, target: Target) -> String {
 }
 
 // TODO(attendance): long-press compact/detailed mode (semester progress bar).
-/// ProgressRing with overall percent coloured by `Standing`.
+/// ProgressRing with overall percent coloured by `Standing`, and the
+/// semester timeline under it when the student's calendar is known.
 #[component]
-pub fn SummaryCard(summary: Summary, target: Target) -> Element {
+pub fn SummaryCard(
+    summary: Summary,
+    target: Target,
+    #[props(default)] semester: Option<SemesterProgress>,
+) -> Element {
     let tone = standing_tone(summary.present, summary.total, target);
     let pct = summary.percent.unwrap_or(0.0);
     let badge = if logic::meets_target(summary.present, summary.total, target) {
@@ -39,16 +46,21 @@ pub fn SummaryCard(summary: Summary, target: Target) -> Element {
     };
     rsx! {
         Card {
-            Stack { axis: Axis::Horizontal, gap: Space::Lg, align: Align::Center,
-                ProgressRing { value: pct, size: 96, tone }
-                Stack { gap: Space::Xs, align: Align::Start,
-                    Text { variant: TextVariant::Heading,
-                        "{summary.present} / {summary.total} hours"
+            Stack { gap: Space::Lg,
+                Stack { axis: Axis::Horizontal, gap: Space::Lg, align: Align::Center,
+                    ProgressRing { value: pct, size: 96, tone }
+                    Stack { gap: Space::Xs, align: Align::Start,
+                        Text { variant: TextVariant::Heading,
+                            "{summary.present} / {summary.total} hours"
+                        }
+                        Badge { label: badge, tone }
+                        Text { variant: TextVariant::Caption,
+                            "{advice(summary.present, summary.total, target)}"
+                        }
                     }
-                    Badge { label: badge, tone }
-                    Text { variant: TextVariant::Caption,
-                        "{advice(summary.present, summary.total, target)}"
-                    }
+                }
+                if let Some(progress) = semester {
+                    SemesterProgressBar { progress }
                 }
             }
         }

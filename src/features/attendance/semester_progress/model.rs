@@ -25,4 +25,9 @@ pub struct SemesterProgress {
     pub hours_done: u32,
     pub hours_total: u32,
     pub markers: Vec<ProgressMarker>,
+    /// First and last day of classes (the ends of the bar).
+    pub start: LocalDate,
+    pub end: LocalDate,
+    /// False between semesters, when the bar shows the next one.
+    pub started: bool,
 }

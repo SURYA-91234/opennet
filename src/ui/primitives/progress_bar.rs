@@ -9,6 +9,9 @@ pub struct BarMarker {
     /// Position 0..=100.
     pub at: f32,
     pub label: Option<String>,
+    /// Short text always shown under the tick (e.g. "CIA 1"); `label` stays
+    /// the tap/hover tooltip.
+    pub caption: Option<String>,
 }
 
 /// Linear bar.
@@ -25,9 +28,14 @@ pub fn ProgressBar(
     label: Option<String>,
 ) -> Element {
     let v = value.clamp(0.0, 100.0);
+    let class = if markers.iter().any(|m| m.caption.is_some()) {
+        "ui-bar ui-bar--captions"
+    } else {
+        "ui-bar"
+    };
     rsx! {
         div {
-            class: "ui-bar",
+            class,
             style: "--t:{tone.var()}",
             role: "progressbar",
             "aria-label": label.clone(),
@@ -41,9 +49,23 @@ pub fn ProgressBar(
                     style: "left:{m.at.clamp(0.0, 100.0)}%",
                     title: m.label.clone(),
                 }
+                if let Some(text) = &m.caption {
+                    span {
+                        // Captions at the ends stay inside the bar's width.
+                        class: if m.at < 8.0 {
+                            "ui-bar__caption ui-bar__caption--start"
+                        } else if m.at > 92.0 {
+                            "ui-bar__caption ui-bar__caption--end"
+                        } else {
+                            "ui-bar__caption"
+                        },
+                        style: "left:{m.at.clamp(0.0, 100.0)}%",
+                        "{text}"
+                    }
+                }
             }
         }
     }
 }
 
-pub(crate) const CSS: &str = ".ui-bar{position:relative;height:12px;border-radius:var(--radius-full);background:var(--c-surface-alt)}.ui-bar__fill{height:100%;border-radius:var(--radius-full);background:var(--t);transition:width 300ms ease}.ui-bar__marker{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;border-radius:1px;background:var(--c-text-muted)}";
+pub(crate) const CSS: &str = ".ui-bar{position:relative;height:12px;border-radius:var(--radius-full);background:var(--c-surface-alt)}.ui-bar__fill{height:100%;border-radius:var(--radius-full);background:var(--t);transition:width 300ms ease}.ui-bar__marker{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;border-radius:1px;background:var(--c-text-muted)}.ui-bar--captions{margin-bottom:22px}.ui-bar__caption{position:absolute;top:18px;transform:translateX(-50%);font-size:var(--fs-xs);font-weight:600;color:var(--c-text-secondary);white-space:nowrap;pointer-events:none}.ui-bar__caption--start{transform:none}.ui-bar__caption--end{transform:translateX(-100%)}";
