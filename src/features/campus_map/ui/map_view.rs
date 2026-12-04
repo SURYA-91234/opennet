@@ -328,19 +328,21 @@ pub fn CampusMap() -> Element {
         ));
     });
 
-    // Route replay clock: one fix per tick while playing.
-    use_future(move || async move {
+    // Route replay clock: one fix per tick while playing. Re-runs when
+    // `playing` changes, so nothing wakes up while replay is paused.
+    use_resource(move || async move {
+        if !playing() {
+            return;
+        }
         loop {
             tokio::time::sleep(Duration::from_secs_f64(TICK_S)).await;
-            if !*playing.peek() {
-                continue;
-            }
             let dt = TICK_S * f64::from(*speed.peek());
             let fix = replay.write().as_mut().and_then(|r| r.next_fix(dt));
-            match fix {
-                Some(f) => emit_sim_fix(f, "follow"),
-                None => playing.set(false),
-            }
+            let Some(f) = fix else {
+                playing.set(false);
+                return;
+            };
+            emit_sim_fix(f, "follow");
         }
     });
 

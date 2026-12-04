@@ -76,29 +76,33 @@ pub async fn sign_in_with_google() -> Result<Session, String> {
 
 /// Binds the loopback listener and serves it on a thread until the callback
 /// arrives or the timeout passes. Returns the port and the reply channel.
+///
+/// `accept` blocks, so the thread sleeps until a connection comes in instead
+/// of polling. At the deadline a one-shot alarm thread connects once to wake
+/// it, and the thread then exits.
 fn listen_for_callback() -> Result<(u16, oneshot::Receiver<Callback>), String> {
     let fail = |e: std::io::Error| format!("Could not start the sign-in listener: {e}");
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(fail)?;
-    listener.set_nonblocking(true).map_err(fail)?;
     let port = listener.local_addr().map_err(fail)?.port();
     let (tx, rx) = oneshot::channel();
+    let deadline = Instant::now() + SIGN_IN_TIMEOUT;
     std::thread::spawn(move || {
-        let deadline = Instant::now() + SIGN_IN_TIMEOUT;
-        while Instant::now() < deadline && !tx.is_closed() {
-            match listener.accept() {
-                Ok((stream, _)) => {
+        std::thread::sleep(SIGN_IN_TIMEOUT);
+        let _ = TcpStream::connect(("127.0.0.1", port));
+    });
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            if Instant::now() >= deadline || tx.is_closed() {
+                return;
+            }
+            match conn {
+                Ok(stream) => {
                     if let Some(callback) = answer(stream) {
                         let _ = tx.send(callback);
                         return;
                     }
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => {
-                    log::warn!("account: loopback accept failed: {e}");
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+                Err(e) => log::warn!("account: loopback accept failed: {e}"),
             }
         }
     });
@@ -108,7 +112,6 @@ fn listen_for_callback() -> Result<(u16, oneshot::Receiver<Callback>), String> {
 /// Reads one request, answers it with a small page, and returns the callback
 /// when it was one.
 fn answer(mut stream: TcpStream) -> Option<Callback> {
-    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let mut buf = [0u8; 8192];
     let n = stream.read(&mut buf).ok()?;
