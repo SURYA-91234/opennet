@@ -6,6 +6,7 @@ use super::action_menu::ActionMenu;
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
 use super::course_list::CourseList;
+use super::course_streak_detail::CourseStreakDetail;
 use super::daily_hours_sheet::DailyHoursSheet;
 use super::day_list::DayList;
 use super::recalibrate_sheet::RecalibrateSheet;
@@ -26,6 +27,7 @@ use crate::features::attendance::overrides::service as marks_service;
 use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::features::attendance::semester_progress::service as semester_service;
 use crate::features::attendance::service::{self, AttendanceError};
+use crate::features::attendance::streaks::logic as streak_logic;
 use crate::features::auth::use_auth;
 use crate::ui::layout::{use_toast, Screen, TopBar};
 use crate::ui::primitives::{
@@ -71,6 +73,8 @@ pub fn AttendanceScreen() -> Element {
     let mut overrides = use_signal(OverrideStore::default);
     let mut edit_mode = use_signal(EditMode::default);
     let mut include_marks = use_signal(|| true);
+    // Streak sheet: course code of the tapped row.
+    let mut streak_for = use_signal(|| None::<String>);
     let mut set_planner = move |inputs: Option<PlannerInputs>| {
         if let Some(i) = &inputs {
             correction.set(bunk_service::load_corrections(&i.bounds));
@@ -180,6 +184,16 @@ pub fn AttendanceScreen() -> Element {
         };
         marks::apply_to_grid(&store, &mut grid);
         grid
+    });
+    // Streaks read the same grid, so an OD hour counts as attended. Recomputed
+    // only when the grid or course list changes, not per render.
+    let streaks = use_memo(move || {
+        let codes: Vec<String> = courses
+            .read()
+            .iter()
+            .map(|c| c.course_code.clone())
+            .collect();
+        streak_logic::all_streaks(&shown_days.read(), &codes)
     });
     let (od_marks, absent_marks) =
         shown_days
@@ -310,7 +324,12 @@ pub fn AttendanceScreen() -> Element {
                     },
                 }
                 if mode() == ViewMode::Coursewise {
-                    CourseList { courses: views.clone(), target }
+                    CourseList {
+                        courses: views.clone(),
+                        target,
+                        streaks: streaks(),
+                        on_select: move |code: String| streak_for.set(Some(code)),
+                    }
                 } else {
                     match edit_mode() {
                         EditMode::MarkOd => rsx! {
@@ -352,6 +371,19 @@ pub fn AttendanceScreen() -> Element {
                 }
             },
             {body}
+            if let Some((streak, course)) = streak_for().and_then(|code| {
+                let s = streaks.read().iter().find(|s| s.course_code == code).cloned()?;
+                let c = views.iter().find(|v| v.record.course_code == code).cloned()?;
+                Some((s, c))
+            }) {
+                CourseStreakDetail {
+                    course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
+                    present: course.present,
+                    absent: course.absent,
+                    streak,
+                    on_close: move |()| streak_for.set(None),
+                }
+            }
             if let (Some(i), Some(h)) = (inputs, hours_now) {
                 match sheet() {
                     Some(PlannerSheet::Hours) => rsx! {
