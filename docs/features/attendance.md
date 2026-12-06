@@ -188,6 +188,11 @@ comparison (attendance ↔ timetable ↔ overrides ↔ streaks).
 
 ### 13. Streaks — `streaks::logic`
 
+> Done: a sage pill on each course row ("6 h streak", green from 2 hours,
+> orange at 1) while a streak is running, hidden when broken. Tapping the row
+> opens `CourseStreakDetail` (current / longest in hours, status, last class,
+> present / absent). The row's caption is now only the advice ("can skip N").
+
 Sequence = course's scheduled hours oldest → newest, effective statuses
 (OD counts present), not-scheduled skipped.
 `current` = run of Present at the end; `longest` = longest run anywhere;
