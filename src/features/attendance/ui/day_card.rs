@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 
 use super::hour_chip::{hour_description, HourChip};
 use crate::features::attendance::logic;
+use crate::features::attendance::model::HourCell;
 use crate::features::attendance::model::{DayRecord, DayTotals, LocalDate};
 use crate::ui::primitives::{Align, Axis, Stack, Text, TextVariant};
 use crate::ui::theme::{Space, Tone};
@@ -27,7 +28,11 @@ pub fn totals_label(t: DayTotals) -> String {
 /// Date + weekday (+ "follows Mon" for working Saturdays), day totals, row of HourChips;
 /// tap expands to per-hour course names, times and absence reasons.
 #[component]
-pub fn DayCard(day: DayRecord) -> Element {
+pub fn DayCard(
+    day: DayRecord,
+    /// Edit mode: chips are tappable and the card doesn't expand.
+    on_tap: Option<EventHandler<(LocalDate, HourCell)>>,
+) -> Element {
     // Local "is this card open?" flag; each DayCard has its own.
     let mut expanded = use_signal(|| false);
 
@@ -49,7 +54,11 @@ pub fn DayCard(day: DayRecord) -> Element {
         div {
             role: "button",
             aria_expanded: "{expanded()}",
-            onclick: move |_| expanded.toggle(),
+            onclick: move |_| {
+                if on_tap.is_none() {
+                    expanded.toggle();
+                }
+            },
             Stack { gap: Space::Sm,
                 Stack { axis: Axis::Horizontal, align: Align::Between,
                     Text { variant: TextVariant::Heading, "{title}" }
@@ -59,7 +68,12 @@ pub fn DayCard(day: DayRecord) -> Element {
                 }
                 Stack { axis: Axis::Horizontal, gap: Space::Xs, wrap: true,
                     for cell in day.hours.iter() {
-                        HourChip { key: "{cell.period.0}", date, cell: cell.clone() }
+                        HourChip {
+                            key: "{cell.period.0}",
+                            date,
+                            cell: cell.clone(),
+                            on_tap: on_tap.map(|h| EventHandler::new(move |c: HourCell| h.call((date, c)))),
+                        }
                     }
                 }
                 Text { variant: TextVariant::Caption, "{summary}" }

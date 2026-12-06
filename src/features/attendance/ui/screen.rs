@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 
+use super::action_menu::ActionMenu;
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
 use super::course_list::CourseList;
@@ -16,13 +17,20 @@ use crate::features::attendance::bunk_planner::model::{
 };
 use crate::features::attendance::bunk_planner::service as bunk_service;
 use crate::features::attendance::logic;
-use crate::features::attendance::model::{AttendanceRecord, DayRecord, ViewMode};
+use crate::features::attendance::model::{
+    AttendanceRecord, DayRecord, EditMode, HourCell, HourOverride, LocalDate, ViewMode,
+};
+use crate::features::attendance::overrides::logic as marks;
+use crate::features::attendance::overrides::model::{OverrideStore, ToggleOutcome};
+use crate::features::attendance::overrides::service as marks_service;
 use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::features::attendance::semester_progress::service as semester_service;
 use crate::features::attendance::service::{self, AttendanceError};
 use crate::features::auth::use_auth;
-use crate::ui::layout::{Screen, TopBar};
-use crate::ui::primitives::{Button, ButtonVariant, Card, EmptyState, IconName, Skeleton, Stack};
+use crate::ui::layout::{use_toast, Screen, TopBar};
+use crate::ui::primitives::{
+    Banner, Button, ButtonVariant, Card, EmptyState, IconName, Skeleton, Stack,
+};
 use crate::ui::theme::{Space, Tone};
 
 /// "03 Dec, 14:05" in local time.
@@ -58,6 +66,11 @@ pub fn AttendanceScreen() -> Element {
     let mut correction = use_signal(WorkingDayCorrection::default);
     let mut sheet = use_signal(|| None::<PlannerSheet>);
     let mut show_bunk = use_signal(|| false);
+    // OD / manual-absent marks (saved per account in sastrakit).
+    let toast = use_toast();
+    let mut overrides = use_signal(OverrideStore::default);
+    let mut edit_mode = use_signal(EditMode::default);
+    let mut include_marks = use_signal(|| true);
     let mut set_planner = move |inputs: Option<PlannerInputs>| {
         if let Some(i) = &inputs {
             correction.set(bunk_service::load_corrections(&i.bounds));
@@ -98,12 +111,28 @@ pub fn AttendanceScreen() -> Element {
         });
     });
 
+    // After the portal grid changes: drop marks the portal has caught up
+    // with (or from an old semester), and save only if something changed.
+    let mut reconcile_marks = move |kit: &sastrakit::Sastrakit, grid: &[DayRecord]| {
+        let mut next = overrides.peek().clone();
+        marks::reconcile(&mut next, grid);
+        if next != *overrides.peek() {
+            if let Err(e) = marks_service::save(kit, &next) {
+                log::warn!("attendance: could not save reconciled marks: {e}");
+            }
+            overrides.set(next);
+        }
+    };
+
     let mut load = move |force: bool| {
         let Some(kit) = auth.kit() else {
             error.set(Some(AttendanceError::NoSession));
             syncing.set(false);
             return;
         };
+        if !force {
+            overrides.set(marks_service::load(&kit));
+        }
         if let Ok(rows) = service::read_courses(&kit) {
             courses.set(rows);
         }
@@ -119,6 +148,7 @@ pub fn AttendanceScreen() -> Element {
             }
             // Hour-wise: keep the cached days if this read fails.
             if let Ok(d) = service::read_days(&kit) {
+                reconcile_marks(&kit, &d);
                 days.set(d);
             }
             let status = service::portal_status(&kit);
@@ -139,7 +169,58 @@ pub fn AttendanceScreen() -> Element {
     use_hook(move || load(false));
 
     let target = logic::DEFAULT_TARGET; // TODO(attendance): user-settable target.
-    let views = logic::unadjusted_courses(&courses.read());
+                                        // Grid with the student's marks applied (or the portal's own values when
+                                        // "Include my marks" is off); recomputed only when its inputs change.
+    let shown_days = use_memo(move || {
+        let mut grid = days();
+        let store = if include_marks() {
+            overrides()
+        } else {
+            OverrideStore::default()
+        };
+        marks::apply_to_grid(&store, &mut grid);
+        grid
+    });
+    let (od_marks, absent_marks) =
+        shown_days
+            .read()
+            .iter()
+            .flat_map(|d| d.hours.iter())
+            .fold((0, 0), |(o, a), c| match c.override_kind {
+                HourOverride::Od => (o + 1, a),
+                HourOverride::ManualAbsent => (o, a + 1),
+                _ => (o, a),
+            });
+    let views = if include_marks() {
+        logic::adjust_courses(&courses.read(), &shown_days.read())
+    } else {
+        logic::unadjusted_courses(&courses.read())
+    };
+
+    // One tap in Mark OD / Mark absent: apply at once, save, undo on failure.
+    let on_tap = move |(date, cell): (LocalDate, HourCell)| {
+        let Some(kit) = auth.kit() else {
+            return;
+        };
+        let before = overrides.peek().clone();
+        let mut next = before.clone();
+        let now = chrono::Utc::now().timestamp();
+        let today = semester_service::today();
+        match marks::tap(&mut next, edit_mode(), date, &cell, now, today) {
+            Some(ToggleOutcome::Rejected(reason)) => {
+                toast.show(marks::reject_text(reason), Tone::Warning);
+            }
+            Some(_) => {
+                overrides.set(next.clone());
+                if let Err(e) = marks_service::save(&kit, &next) {
+                    log::warn!("attendance: could not save mark: {e}");
+                    overrides.set(before);
+                    toast.show("Couldn't save your mark. Try again.", Tone::Danger);
+                }
+            }
+            None => {}
+        }
+    };
     let summary = logic::summarize_courses(&views);
     let has_rows = !views.is_empty();
     let inputs = planner();
@@ -197,7 +278,12 @@ pub fn AttendanceScreen() -> Element {
     } else {
         rsx! {
             Stack { gap: Space::Md,
-                AttendanceBanners { stale_since: stale_since(), on_retry: move |()| load(true) }
+                AttendanceBanners {
+                    stale_since: stale_since(),
+                    on_retry: move |()| load(true),
+                    od_marks,
+                    absent_marks,
+                }
                 SummaryCard { summary, target, semester: semester() }
                 Button {
                     label: if show_bunk() { "Hide bunk planner" } else { "Show bunk planner" },
@@ -216,11 +302,41 @@ pub fn AttendanceScreen() -> Element {
                         on_recalibrate: move |()| sheet.set(Some(PlannerSheet::Recalibrate)),
                     }
                 }
-                ViewModeToggle { mode: mode(), onchange: move |m| mode.set(m) }
+                ViewModeToggle {
+                    mode: mode(),
+                    onchange: move |m| {
+                        mode.set(m);
+                        edit_mode.set(EditMode::View);
+                    },
+                }
                 if mode() == ViewMode::Coursewise {
                     CourseList { courses: views.clone(), target }
                 } else {
-                    DayList { days: days() }
+                    match edit_mode() {
+                        EditMode::MarkOd => rsx! {
+                            Banner {
+                                tone: Tone::Info,
+                                message: "Tap a red (absent) or not-posted hour to mark it OD. Tap again to undo.",
+                            }
+                        },
+                        EditMode::MarkAbsent => rsx! {
+                            Banner {
+                                tone: Tone::Info,
+                                message: "Tap an hour the portal hasn't posted yet to mark it absent. Tap again to undo.",
+                            }
+                        },
+                        EditMode::View => rsx! {},
+                    }
+                    DayList {
+                        days: shown_days(),
+                        on_tap: (edit_mode() != EditMode::View).then(|| EventHandler::new(on_tap)),
+                    }
+                    ActionMenu {
+                        mode: edit_mode(),
+                        include: include_marks(),
+                        on_mode: move |m| edit_mode.set(m),
+                        on_include: move |on| include_marks.set(on),
+                    }
                 }
             }
         }

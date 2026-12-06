@@ -17,6 +17,17 @@ pub fn hour_tone(status: HourStatus) -> Tone {
     }
 }
 
+/// Solid for what the portal posted; outlined for the student's own marks
+/// (OD = green outline, absent-not-posted-yet = red outline), so the two are
+/// never confused.
+pub fn hour_solid(cell: &HourCell) -> bool {
+    cell.effective != HourStatus::NotScheduled
+        && !matches!(
+            cell.override_kind,
+            HourOverride::Od | HourOverride::ManualAbsent
+        )
+}
+
 /// Background of an hour: light sage for anything that is neither present
 /// nor absent (free hour, lunch, not marked yet, no class). Present /
 /// absent are solid, so the fill doesn't apply to them.
@@ -65,14 +76,30 @@ fn with_course(status: &str, course: Option<&str>) -> String {
 /// Colour by effective status; OD / manual-absent / superseded styles. In
 /// MarkOd / MarkAbsent mode a tap calls overrides::logic::toggle_* and shows a
 /// toast on Rejected; in View mode a tap on an absent opens AbsenceReasonSheet.
-// TODO(attendance overrides): taps (edit modes, AbsenceReasonSheet). View only for now.
+// TODO(attendance overrides): AbsenceReasonSheet on an absent tap in View mode.
 #[component]
-pub fn HourChip(date: LocalDate, cell: HourCell) -> Element {
+pub fn HourChip(
+    date: LocalDate,
+    cell: HourCell,
+    /// In an edit mode: called on tap (the card doesn't expand then).
+    on_tap: Option<EventHandler<HourCell>>,
+) -> Element {
     let tone = hour_tone(cell.effective);
-    let solid = cell.effective != HourStatus::NotScheduled;
+    let solid = hour_solid(&cell);
     let title = hour_description(&cell);
+    let tap_cell = cell.clone();
     rsx! {
-        span { title: "{title}", aria_label: "{title}",
+        span {
+            title: "{title}",
+            aria_label: "{title}",
+            role: if on_tap.is_some() { "button" } else { "img" },
+            class: if on_tap.is_some() { "ui-press" } else { "" },
+            onclick: move |e| {
+                if let Some(handler) = on_tap {
+                    e.stop_propagation();
+                    handler.call(tap_cell.clone());
+                }
+            },
             Badge {
                 label: cell.period.0.to_string(),
                 tone,
@@ -116,6 +143,26 @@ mod tests {
         // Present / absent stay solid, the fill doesn't apply.
         let p = cell(HourStatus::Present, HourOverride::None, None);
         assert_eq!(hour_fill(&p), BadgeFill::Outline);
+    }
+
+    #[test]
+    fn own_marks_are_outlined_portal_values_solid() {
+        let mut c = cell(HourStatus::Present, HourOverride::None, None);
+        assert!(hour_solid(&c));
+        c.override_kind = HourOverride::Od;
+        assert!(!hour_solid(&c));
+        let mut m = cell(HourStatus::Absent, HourOverride::ManualAbsent, None);
+        assert!(!hour_solid(&m));
+        m.override_kind = HourOverride::None;
+        assert!(hour_solid(&m));
+        // A superseded OD shows the portal's value, solid.
+        let s = cell(HourStatus::Present, HourOverride::OdSuperseded, None);
+        assert!(hour_solid(&s));
+        assert!(!hour_solid(&cell(
+            HourStatus::NotScheduled,
+            HourOverride::None,
+            None
+        )));
     }
 
     #[test]

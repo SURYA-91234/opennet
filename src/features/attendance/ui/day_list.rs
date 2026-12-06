@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use super::day_card::DayCard;
 use crate::features::attendance::logic;
-use crate::features::attendance::model::{DayFilter, DayRecord};
+use crate::features::attendance::model::{DayFilter, DayRecord, HourCell, LocalDate};
 use crate::ui::primitives::{Card, EmptyState, IconName, Stack, TabItem, Tabs, TabsVariant};
 use crate::ui::theme::{Space, Tone};
 
@@ -19,7 +19,11 @@ pub fn filtered(days: &[DayRecord], filter: DayFilter) -> Vec<DayRecord> {
 /// DayCards newest first, with an "All days | Absent only" pill filter;
 /// EmptyState when nothing has been marked yet or the filter matches nothing.
 #[component]
-pub fn DayList(days: Vec<DayRecord>) -> Element {
+pub fn DayList(
+    days: Vec<DayRecord>,
+    /// Edit mode (Mark OD / Mark absent): chip taps go here.
+    on_tap: Option<EventHandler<(LocalDate, HourCell)>>,
+) -> Element {
     // Filter choice lives here: it only matters while this list is on screen.
     let mut filter = use_signal(DayFilter::default);
 
@@ -72,7 +76,7 @@ pub fn DayList(days: Vec<DayRecord>) -> Element {
                 Card {
                     Stack { gap: Space::Lg,
                         for d in shown.into_iter() {
-                            DayCard { key: "{d.date.year}-{d.date.month}-{d.date.day}", day: d }
+                            DayCard { key: "{d.date.year}-{d.date.month}-{d.date.day}", day: d, on_tap }
                         }
                     }
                 }

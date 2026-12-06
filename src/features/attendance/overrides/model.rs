@@ -58,4 +58,5 @@ pub enum RejectReason {
     AlreadyPresent,        // OD on an hour that's already present
     PortalAlreadyHasValue, // manual absent on a present/absent hour
     FutureDate,
+    NoClass, // marking an empty hour with no class in the timetable
 }
