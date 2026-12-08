@@ -129,8 +129,10 @@ from the same (adjusted) course rows, not from a different table.
 > `user_attendance_overrides` table (`od`, `od-unposted`, `absent`, `reason`;
 > reason as the note). A not-posted hour can only be marked when the
 > timetable has a class there. Marks only change what the app shows; the
-> portal is never written to. Still `todo!()`: the absence-reason sheet,
-> `absence_counts`, and a Settings entry to clear all marks.
+> portal is never written to. **Absent dates** are done too: the course sheet's
+> "Absent dates" button opens `AbsentDatesSheet` (header from `absence_counts`,
+> rows from `logic::course_absences` over the marked grid). Still `todo!()`:
+> the absence-reason sheet and a Settings entry to clear all marks.
 
 | Portal status | Override | Effective | Course delta (P, A, T) |
 |---|---|---|---|
