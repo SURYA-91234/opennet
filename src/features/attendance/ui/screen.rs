@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 
+use super::absent_dates_sheet::AbsentDatesSheet;
 use super::action_menu::ActionMenu;
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
@@ -75,6 +76,8 @@ pub fn AttendanceScreen() -> Element {
     let mut include_marks = use_signal(|| true);
     // Streak sheet: course code of the tapped row.
     let mut streak_for = use_signal(|| None::<String>);
+    // Absent-dates sheet: course code it is open for.
+    let mut absent_for = use_signal(|| None::<String>);
     let mut set_planner = move |inputs: Option<PlannerInputs>| {
         if let Some(i) = &inputs {
             correction.set(bunk_service::load_corrections(&i.bounds));
@@ -382,6 +385,20 @@ pub fn AttendanceScreen() -> Element {
                     absent: course.absent,
                     streak,
                     on_close: move |()| streak_for.set(None),
+                    on_absent_dates: move |()| {
+                        absent_for.set(streak_for());
+                        streak_for.set(None);
+                    },
+                }
+            }
+            if let Some(course) = absent_for()
+                .and_then(|code| views.iter().find(|v| v.record.course_code == code).cloned())
+            {
+                AbsentDatesSheet {
+                    course_code: course.record.course_code.clone(),
+                    course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
+                    days: shown_days(),
+                    on_close: move |()| absent_for.set(None),
                 }
             }
             if let (Some(i), Some(h)) = (inputs, hours_now) {

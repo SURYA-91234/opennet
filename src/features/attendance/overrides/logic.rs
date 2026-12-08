@@ -4,7 +4,9 @@ use super::model::{
     HourKey, ManualAbsent, OdMark, OriginalStatus, OverrideStore, RejectReason, ToggleOutcome,
 };
 use crate::features::attendance::logic::effective_status;
-use crate::features::attendance::model::{DayRecord, EditMode, HourCell, HourStatus, LocalDate};
+use crate::features::attendance::model::{
+    DayRecord, EditMode, HourCell, HourOverride, HourStatus, LocalDate,
+};
 
 /// OD may be placed on Absent or NotScheduled hours, not Present, not future.
 pub fn can_mark_od(raw: HourStatus, date: LocalDate, today: LocalDate) -> bool {
@@ -172,8 +174,28 @@ pub fn apply_to_grid(store: &OverrideStore, days: &mut [DayRecord]) {
 }
 
 /// Counts for the absent-dates sheet header: (absent hours, absent days, OD hours).
+/// Reads effective statuses, so pass the grid with marks applied: an hour
+/// covered by an OD is not an absence, and a manual absent is one.
 pub fn absence_counts(days: &[DayRecord]) -> (u32, u32, u32) {
-    todo!()
+    let (mut absent_hours, mut absent_days, mut od_hours) = (0u32, 0u32, 0u32);
+    for day in days {
+        let absent_here = day
+            .hours
+            .iter()
+            .filter(|h| h.effective == HourStatus::Absent)
+            .count();
+        absent_hours = absent_hours.saturating_add(u32::try_from(absent_here).unwrap_or(u32::MAX));
+        if absent_here > 0 {
+            absent_days = absent_days.saturating_add(1);
+        }
+        let od_here = day
+            .hours
+            .iter()
+            .filter(|h| h.override_kind == HourOverride::Od)
+            .count();
+        od_hours = od_hours.saturating_add(u32::try_from(od_here).unwrap_or(u32::MAX));
+    }
+    (absent_hours, absent_days, od_hours)
 }
 
 #[cfg(test)]
@@ -458,5 +480,26 @@ mod tests {
             d(7),
             today
         ));
+    }
+
+    #[test]
+    fn absence_counts_reads_the_marked_grid() {
+        use crate::features::attendance::model::HourOverride;
+        use HourStatus::{Absent, NotScheduled, Present};
+        assert_eq!(absence_counts(&[]), (0, 0, 0));
+        // Day 3: two absents. Day 4: one absent covered by an OD, one manual
+        // absent. Day 5: all present.
+        let mut day4 = grid(4, &[Absent, NotScheduled, Present]);
+        day4.hours[0].effective = Present;
+        day4.hours[0].override_kind = HourOverride::Od;
+        day4.hours[1].effective = Absent;
+        day4.hours[1].override_kind = HourOverride::ManualAbsent;
+        let days = [
+            grid(5, &[Present, Present]),
+            day4,
+            grid(3, &[Absent, Present, Absent]),
+        ];
+        // 3 absent hours (2 on day 3 + the manual one), on 2 days, 1 OD hour.
+        assert_eq!(absence_counts(&days), (3, 2, 1));
     }
 }

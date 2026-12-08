@@ -205,6 +205,39 @@ pub fn absent_days(days: &[DayRecord]) -> Vec<&DayRecord> {
     out
 }
 
+/// One course's missed hours for the absent-dates sheet, newest day first:
+/// each day keeps only that course's hours that are absent (portal or your own
+/// mark) or covered by an OD. Days with none are left out. Pass the grid with
+/// marks applied.
+pub fn course_absences(days: &[DayRecord], course_code: &str) -> Vec<DayRecord> {
+    let code = normalize_course_code(course_code);
+    let mut out: Vec<DayRecord> = days
+        .iter()
+        .filter_map(|d| {
+            let hours: Vec<HourCell> = d
+                .hours
+                .iter()
+                .filter(|h| {
+                    h.course_code
+                        .as_deref()
+                        .is_some_and(|c| normalize_course_code(c) == code)
+                })
+                .filter(|h| {
+                    h.effective == HourStatus::Absent || h.override_kind == HourOverride::Od
+                })
+                .cloned()
+                .collect();
+            (!hours.is_empty()).then(|| DayRecord {
+                date: d.date,
+                follows: d.follows,
+                hours,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.date.cmp(&a.date)); // newest first
+    out
+}
+
 /// Groups sastrakit absent-hour rows by date (newest first) for the absent-dates sheet;
 /// optionally restricted to one course code.
 pub fn group_absent_hours<'a>(
@@ -703,6 +736,32 @@ mod tests {
         // Portal absent, but OD'd: not an absent day any more.
         let days = [dated(1, vec![cell(1, Absent, Present)])];
         assert!(absent_days(&days).is_empty());
+    }
+
+    #[test]
+    fn course_absences_keeps_one_courses_missed_and_od_hours() {
+        let of = |mut c: HourCell, code: &str| {
+            c.course_code = Some(code.to_string());
+            c
+        };
+        let mut od = of(cell(2, Absent, Present), "CSE101");
+        od.override_kind = O::Od;
+        let mut manual = of(cell(3, NotScheduled, Absent), "cse 101");
+        manual.override_kind = O::ManualAbsent;
+        let days = [
+            dated(1, vec![of(cell(1, Absent, Absent), "CSE101")]),
+            dated(2, vec![of(cell(1, Absent, Absent), "MAT201")]),
+            dated(3, vec![of(cell(1, Present, Present), "CSE101"), od, manual]),
+            dated(4, vec![of(cell(1, Present, Present), "CSE101")]),
+        ];
+        let got = course_absences(&days, "CSE101");
+        // Day 3 (OD + manual absent) then day 1; days 2 and 4 have nothing.
+        let picked: Vec<(u8, Vec<u8>)> = got
+            .iter()
+            .map(|d| (d.date.day, d.hours.iter().map(|h| h.period.0).collect()))
+            .collect();
+        assert_eq!(picked, vec![(3, vec![2, 3]), (1, vec![1])]);
+        assert!(course_absences(&days, "PHY999").is_empty());
     }
 
     // attach_courses
